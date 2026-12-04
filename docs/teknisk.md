@@ -1,6 +1,6 @@
 # Vannsjefen – teknisk oppbygging og verktøy
 
-Sist oppdatert: 4. desember 2026
+Sist oppdatert: 4. desember 2026 (etter steg 0)
 
 ## Prinsipper
 
@@ -13,28 +13,29 @@ Sist oppdatert: 4. desember 2026
 
 ## Verktøy
 
-| Område | Verktøy | Hvorfor |
-|---|---|---|
-| Programmeringsspråk | TypeScript | Typer fanger feil tidlig, og samme språk brukes overalt |
-| Byggverktøy | Vite | Rask utvikling, støtter Web Workers og WebAssembly |
-| Pakkehåndtering | pnpm | Raskt og ryddig |
-| Kartet (2D) | PixiJS | Rask 2D-grafikk med WebGL/WebGPU, tåler mange objekter |
-| Paneler og menyer | React | Søknader, utviklingstre, økonomi og lengdeprofil |
-| Lengdeprofil | SVG i React | Enkle, skarpe linjer og enkle dra-håndtak |
-| Tilstand i grensesnittet | Zustand | Liten og enkel |
-| Kommunikasjon med workers | Comlink | Funksjoner i workers kalles som vanlige funksjoner |
-| Vannforsyning | epanet-js (`@epanet-js/epanet-engine`) | EPANET kompilert til WebAssembly, MIT-lisens |
-| Avløp og overvann | SWMM 5.2 kompilert med Emscripten | Egen WebAssembly-bygg. EPA- eller OWA-varianten velges i steg 0 |
-| Terrenganalyse | Egen kode (Priority-Flood og D8) | Enkle, kjente algoritmer uten tunge avhengigheter |
-| Kartgenerering | simplex-noise, finpusset for hånd | Fiktiv by med elv, innsjø, ås og fjord |
-| Kontroll av datafiler | Zod | Sjekker at utviklingstre, priser og landprofiler er riktige |
-| Oversettelse | i18next | Norsk først, engelsk senere |
-| Lagrede spill | IndexedDB (idb-keyval) | Lagring lokalt i nettleseren. Supabase kan gi skylagring senere |
-| Testing | Vitest, senere Playwright | Enhetstester av beregninger og regler, og senere tester av hele spillet |
-| Kodekvalitet | Biome | Lint og formatering i ett verktøy |
-| Bygg og publisering | GitHub Actions og GitHub Pages | Automatisk bygg og test, og spillbar lenke etter hver endring |
-| 3D (senere) | Three.js | Leser de samme dataene som 2D-kartet |
-| Skrivebord og Steam (senere) | Tauri eller Electron | Pakker nettleserspillet som et vanlig program |
+| Område                       | Verktøy                                | Hvorfor                                                                 |
+| ---------------------------- | -------------------------------------- | ----------------------------------------------------------------------- |
+| Programmeringsspråk          | TypeScript                             | Typer fanger feil tidlig, og samme språk brukes overalt                 |
+| Byggverktøy                  | Vite                                   | Rask utvikling, støtter Web Workers og WebAssembly                      |
+| Pakkehåndtering              | pnpm                                   | Raskt og ryddig                                                         |
+| Kartet (2D)                  | PixiJS                                 | Rask 2D-grafikk med WebGL/WebGPU, tåler mange objekter                  |
+| Paneler og menyer            | React                                  | Søknader, utviklingstre, økonomi og lengdeprofil                        |
+| Lengdeprofil                 | SVG i React                            | Enkle, skarpe linjer og enkle dra-håndtak                               |
+| Tilstand i grensesnittet     | Zustand                                | Liten og enkel                                                          |
+| Kommunikasjon med workers    | Comlink                                | Funksjoner i workers kalles som vanlige funksjoner                      |
+| Vannforsyning                | epanet-js (`@epanet-js/epanet-engine`) | EPANET kompilert til WebAssembly, MIT-lisens                            |
+| Avløp og overvann            | EPA SWMM 5.2.4 kompilert med Zig       | WebAssembly (WASI), offentlig eiendom, tilløp og overløp underveis      |
+| Kjøring av SWMM              | `@bjorn3/browser_wasi_shim`            | Filsystem i minnet for SWMM, i både nettleseren og Node                 |
+| Terrenganalyse               | Egen kode (Priority-Flood og D8)       | Enkle, kjente algoritmer uten tunge avhengigheter                       |
+| Kartgenerering               | simplex-noise, finpusset for hånd      | Fiktiv by med elv, innsjø, ås og fjord                                  |
+| Kontroll av datafiler        | Zod                                    | Sjekker at utviklingstre, priser og landprofiler er riktige             |
+| Oversettelse                 | i18next                                | Norsk først, engelsk senere                                             |
+| Lagrede spill                | IndexedDB (idb-keyval)                 | Lagring lokalt i nettleseren. Supabase kan gi skylagring senere         |
+| Testing                      | Vitest, senere Playwright              | Enhetstester av beregninger og regler, og senere tester av hele spillet |
+| Kodekvalitet                 | Biome                                  | Lint og formatering i ett verktøy                                       |
+| Bygg og publisering          | GitHub Actions og GitHub Pages         | Automatisk bygg og test, og spillbar lenke etter hver endring           |
+| 3D (senere)                  | Three.js                               | Leser de samme dataene som 2D-kartet                                    |
+| Skrivebord og Steam (senere) | Tauri eller Electron                   | Pakker nettleserspillet som et vanlig program                           |
 
 ## Mappestruktur
 
@@ -42,8 +43,9 @@ Sist oppdatert: 4. desember 2026
 vannsjefen/
 ├─ docs/            plan og teknisk dokumentasjon
 ├─ data/            utviklingstre, levetider, priser og landprofiler (JSON)
+│  └─ examples/     eksempelmodeller og fasit fra vanlig SWMM og EPANET
 ├─ locales/         nb.json og en.json
-├─ engines/swmm/    SWMM-kildekode og byggeskript for WebAssembly
+├─ engines/swmm/    byggeskript og ferdig bygget swmm.wasm
 ├─ src/
 │  ├─ core/         spillogikk uten grafikk: by, økonomi, hendelser og regler
 │  ├─ sim/          workers for EPANET, SWMM og terreng, og oversettelse til .inp
@@ -61,15 +63,37 @@ vannsjefen/
 - **Ingen SharedArrayBuffer:** GitHub Pages kan ikke sette headerne som trengs. Data sendes derfor som overførbare ArrayBuffere, og SWMM bygges enkelttrådet.
 - **Kontroll av beregningene:** Byen kan eksporteres som .inp-filer og åpnes i EPA SWMM og EPANET.
 
-## Steg 0 i praksis
+## Resultater fra steg 0
 
-1. Sett opp prosjektet: Vite, TypeScript, Biome, Vitest, GitHub Actions og GitHub Pages.
-2. Bygg SWMM til WebAssembly i GitHub Actions med Emscripten. Den ferdige filen sjekkes inn, så ingen trenger Emscripten lokalt.
-3. Kjør et eksempel-.inp i nettleseren og sammenlign resultatet med EPA SWMM.
-4. Test vannutveksling underveis i beregningen: hent overløp fra en kum, og sett tilløp til en kum. Avgjør om EPA- eller OWA-varianten av SWMM skal brukes, og sjekk lisensen.
-5. Kjør EPANET via epanet-js med et eksempelnett.
-6. Kjør terrenganalysen på et testkart og mål tiden.
-7. Stresstest: lag et nett med for eksempel 5 000 ledninger og mål hvor raskt SWMM og EPANET går.
+Steg 0 er gjennomført. Alt kjører i nettleseren, og resultatene er kontrollert mot vanlige (ikke-WebAssembly) versjoner av SWMM og EPANET.
+
+| Test | Resultat |
+|---|---|
+| SWMM Example 1 | Rapporten er identisk med vanlig EPA SWMM 5.2.4 bygget med gcc |
+| Tilløp underveis | `swmm_setValue(NODE_LATFLOW)` virker. Tilført volum og SWMMs regnskap avviker under 1 % fordi SWMM regner middelverdien over hvert tidssteg |
+| Overløp underveis | `swmm_getValue(NODE_OVERFLOW)` virker. Største overløp lest underveis (11,282 m³/s) er det samme som i SWMM-rapporten |
+| EPANET Net1 | Største avvik fra vanlig OWA EPANET 2.3.6 er 0,00005 psi over alle noder og tidssteg |
+| Terrenganalyse 1 × 1 km, 2 m ruter | Om lag 125 ms i Chrome. Finner lavbrekk, volumkurver og dreneringslinjer. Fyll-og-renn tar om lag 15 ms |
+| SWMM 1 000 ledninger | 3 timer kraftig regn på 1,7 s i Chrome (over 6 000 × sanntid) |
+| SWMM 5 000 ledninger | 3 timer kraftig regn på 14,6 s i Chrome (over 700 × sanntid) |
+| EPANET 5 000 ledninger | Ett døgn på 0,2 s i Chrome |
+
+### Hva det betyr for spillet
+
+- **SWMM:** EPA-versjonen dekker behovet, så OWA-varianten trengs ikke. Emscripten kunne ikke lastes ned i utviklingsmiljøet, så SWMM bygges med Zig til WASI i stedet. Bygget er reproduserbart: samme kildekode gir byte for byte samme fil.
+- **Hastighet:** Med 1 spilltime per 5 sekunder under regn trengs 720 × sanntid. Det klarer vi med god margin opp til rundt 5 000 ledninger. Større byer må få forenklet gamle deler av nettet, eller regne med lengre tidssteg.
+- **EPANET** er så raskt at det ikke begrenser spillet.
+- **Terrenget:** Analysen er rask nok til å kjøre på nytt etter hver terrengendring, selv uten å begrense den til det berørte nedbørfeltet.
+- **Kjent forenkling:** Lavbrekk som henger sammen, behandles som ett lavbrekk med felles vannstand. Det kan forbedres med et hierarki av lavbrekk hvis det trengs.
+
+### Kjøre testene selv
+
+```sh
+pnpm install
+pnpm test       # SWMM, EPANET og terreng mot fasit
+pnpm stress     # stresstest i Node
+pnpm dev        # testsiden i nettleseren
+```
 
 ## Arbeidsform
 
