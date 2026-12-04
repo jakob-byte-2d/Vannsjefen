@@ -200,8 +200,8 @@ Se [teknisk.md](teknisk.md).
 
 ## 14. Utviklingsplan
 
-- **Steg 0 – tekniske tester:** SWMM i WebAssembly med vannutveksling, EPANET, terrenganalyse og en stresstest med et stort nett.
-- **Steg 1 – sandkasse:**
+- **Steg 0 – tekniske tester (ferdig):** SWMM i WebAssembly med vannutveksling, EPANET, terrenganalyse og en stresstest med et stort nett.
+- **Steg 1 – sandkasse (ferdig):**
   - terreng med lavbrekk og dreneringslinjer, og alle terrengverktøyene med utkast
   - tidskontroll
   - tegning av ledninger, lengdeprofil og oppgradering
