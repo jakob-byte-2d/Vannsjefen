@@ -1,0 +1,7 @@
+node_modules/
+dist/
+!engines/swmm/dist/
+engines/swmm/.vendor/
+*.log
+.DS_Store
+coverage/
