@@ -95,6 +95,38 @@ pnpm stress     # stresstest i Node
 pnpm dev        # testsiden i nettleseren
 ```
 
+## Steg 1: sandkassen
+
+Sandkassen er forsiden av spillet. Testene fra steg 0 ligger på `#/tester`.
+
+### Slik er den bygget
+
+- **Tilstand:** Zustand-lageret `src/ui/sandbox/store.ts` holder terreng, utkast, ledningsnett, verktøy, klokke og regn.
+- **Kjerne uten grafikk:** `src/core/sandbox/` inneholder katalog og priser, ledningsnett med automatisk profil, kapasitet (Manning), oppgradering, sluk, terrengverktøy og SWMM-modellen. Alt er testet i `tests/sandbox.test.ts`.
+- **Worker:** `src/sim/sandbox.worker.ts` analyserer terreng og utkast og kjører regnet.
+- **Kartet:** PixiJS tegner terrenget og et gjennomsiktig lag med lavbrekk, dreneringslinjer, vann og utkast som teksturer, og ledningsnettet som vektorgrafikk.
+- **Lengdeprofil:** SVG i React. Bunnhøydene endres ved å dra, og fall og kapasitet regnes ut mens du drar.
+
+### Regnet
+
+Terrenget og ledningsnettet kobles hvert 30. sekund spilltid (`src/sim/sandbox/rainSim.ts`):
+
+1. Halvparten av regnet renner av terrenget (avrenningskoeffisient 0,5).
+2. Fyll-og-renn fører vannet nedover og fyller lavbrekk. Sluk fanger vann på veien, og tapper lavbrekk de ligger i, så lenge kummen ikke er full.
+3. Vannet sluket fanger, settes inn som tilløp i SWMM (`NODE_LATFLOW`).
+4. SWMM regner 30 sekunder fram. Overløp fra kummer (`NODE_OVERFLOW`) legges på terrenget ved kummen i neste steg.
+
+Overflaten har ingen reisetid. Vannet når lavbrekk og sluk i samme tidssteg som det faller. Regnskapet for vann på terrenget går opp: avrenning + overløp = lagret + ut av kartet + fanget av sluk (testet).
+
+### Valg og funn
+
+- **Bare avløp i sandkassen.** Vannledninger (EPANET) kommer i steg 2, sammen med bygg som trenger vann.
+- **Sluk legges der vannet renner.** Fyll-og-renn følger én strømningslinje per celle, så et sluk som ligger én rute ved siden av dreneringslinjen, fanger nesten ingenting. Sluket flyttes derfor automatisk til ruta med størst tilrenning innenfor 12 m fra klikket.
+- **Tre størrelser inntak:** sluk (20 l/s), stor rist (100 l/s) og bekkeinntak (500 l/s). Prisen øker progressivt med størrelsen.
+- **Utløp senkes til ledningen.** Når en strekning tegnes ned til et utløp, senkes utløpet i stedet for at kummene oppstrøms heves.
+- **Forsenkning** får flat bunn under det laveste punktet i rektangelet. I skrånende terreng gir det mye graving.
+- **PixiJS:** En lerretstekstur som starter på 1 × 1 piksel og endrer størrelse, lastes ikke opp på nytt. Teksturene lages derfor først når lerretene har riktig størrelse.
+
 ## Arbeidsform
 
 - Claude bygger i repoet, ett steg om gangen, med hver endring som en pull request.

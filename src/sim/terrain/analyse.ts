@@ -309,28 +309,69 @@ export interface FillAndSpillResult {
   passed: Float32Array;
   /** Volum som rant ut av kartet (m³). */
   outflow: number;
+  /** Volum hvert sluk fanget (m³), i samme rekkefølge som `sinks.cells`. */
+  captured: Float64Array;
+}
+
+/** Sluk som fanger vann i bestemte celler. */
+export interface Sinks {
+  cells: Int32Array;
+  /** Hvor mye hvert sluk kan ta inn i dette tidssteget (m³). */
+  capacity: Float64Array;
 }
 
 /**
  * Fyll-og-renn: vann følger strømningsretningene nedover, fyller lavbrekkene
  * og renner videre når de er fulle.
  *
+ * Sluk tar vann først i cellen de ligger i. Sluk i et lavbrekk tapper også
+ * vann som står der fra før.
+ *
  * @param input Vann som tilføres hver celle (m³), for eksempel regn eller overløp fra kummer.
  * @param initial Volum som allerede står i lavbrekkene (m³).
+ * @param sinks Sluk som fanger vann.
  */
 export function fillAndSpill(
   a: TerrainAnalysis,
   input: Float32Array,
   initial?: Float64Array,
+  sinks?: Sinks,
 ): FillAndSpillResult {
   const n = a.receiver.length;
   const flow = new Float64Array(input);
   const stored = initial ? new Float64Array(initial) : new Float64Array(a.depressions.length);
   const passed = new Float32Array(n);
+  const sinkCount = sinks?.cells.length ?? 0;
+  const captured = new Float64Array(sinkCount);
+  const remaining = new Float64Array(sinkCount);
+  let sinkAt: Int32Array | undefined;
+  if (sinks && sinkCount > 0) {
+    sinkAt = new Int32Array(n).fill(-1);
+    for (let s = 0; s < sinkCount; s++) {
+      remaining[s] = sinks.capacity[s];
+      // Flere sluk i samme celle: det første tar imot, kapasiteten slås sammen
+      const c = sinks.cells[s];
+      if (sinkAt[c] < 0) {
+        sinkAt[c] = s;
+      } else {
+        remaining[sinkAt[c]] += remaining[s];
+        remaining[s] = 0;
+      }
+    }
+  }
   let outflow = 0;
   for (let i = 0; i < n; i++) {
     const c = a.order[i];
     let v = flow[c];
+    if (sinkAt && v > 0) {
+      const s = sinkAt[c];
+      if (s >= 0 && remaining[s] > 0) {
+        const take = Math.min(v, remaining[s]);
+        captured[s] += take;
+        remaining[s] -= take;
+        v -= take;
+      }
+    }
     const d = a.depressionOf[c];
     if (d >= 0 && v > 0) {
       const take = Math.min(v, a.depressions[d].capacity - stored[d]);
@@ -344,5 +385,16 @@ export function fillAndSpill(
     if (r >= 0) flow[r] += v;
     else outflow += v;
   }
-  return { stored, passed, outflow };
+  // Sluk i lavbrekk tapper vann som står der
+  if (sinks) {
+    for (let s = 0; s < sinkCount; s++) {
+      const d = a.depressionOf[sinks.cells[s]];
+      if (d < 0 || remaining[s] <= 0 || stored[d] <= 0) continue;
+      const take = Math.min(remaining[s], stored[d]);
+      stored[d] -= take;
+      captured[s] += take;
+      remaining[s] -= take;
+    }
+  }
+  return { stored, passed, outflow, captured };
 }
