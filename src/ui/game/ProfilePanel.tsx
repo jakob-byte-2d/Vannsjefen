@@ -15,7 +15,7 @@ import {
   upgrade,
 } from './actions';
 import { kr, nb } from './format';
-import { currentGround, setState, useSandbox } from './store';
+import { currentGround, setState, useGame } from './store';
 
 const W = 900;
 const H = 230;
@@ -23,11 +23,11 @@ const PAD = { l: 52, r: 16, t: 14, b: 26 };
 
 /** Lengdeprofil for valgt strekning, med dra-håndtak for bunnhøyder. */
 export function ProfilePanel() {
-  const net = useSandbox((s) => s.net);
-  const runId = useSandbox((s) => s.selectedRun);
-  const selectedPipe = useSandbox((s) => s.selectedPipe);
-  const rain = useSandbox((s) => s.rain?.snapshot);
-  const terrainVersion = useSandbox((s) => s.terrain?.version);
+  const net = useGame((s) => s.net);
+  const runId = useGame((s) => s.selectedRun);
+  const selectedPipe = useGame((s) => s.selectedPipe);
+  const rain = useGame((s) => s.rain?.snapshot);
+  const terrainVersion = useGame((s) => s.terrain?.version);
   const [drag, setDrag] = useState<{ node: number; startY: number; startInvert: number }>();
   const svgRef = useRef<SVGSVGElement>(null);
   const [upDiameter, setUpDiameter] = useState<number>();
@@ -63,7 +63,7 @@ export function ProfilePanel() {
     const scale = H / rect.height;
     const dz = -(e.clientY - drag.startY) * scale * metresPerPixel;
     const invert = Math.round((drag.startInvert + dz) / 0.05) * 0.05;
-    setNetwork(setNodeInvert(useSandbox.getState().net, drag.node, invert));
+    setNetwork(setNodeInvert(useGame.getState().net, drag.node, invert));
   };
   const onPointerUp = () => setDrag(undefined);
 

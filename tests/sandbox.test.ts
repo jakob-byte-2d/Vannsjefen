@@ -322,4 +322,42 @@ describe('Regn', () => {
     // Det sluket fanget, kom ut av utløpet eller rant over (SWMMs eget regnskap er ikke perfekt)
     expect(s.outfall + s.overflow).toBeGreaterThan(0.9 * s.captured);
   });
+
+  it('sender takvann og spillvann fra bygg inn i ledningsnettet', async () => {
+    const N = 64;
+    const cs = 4;
+    const hm = createHeightmap(N, N, cs);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) hm.z[j * N + i] = 30 - 0.03 * i * cs;
+    const ground = makeGround({ size: N, cellSize: cs, z: hm.z });
+    const a = analyseTerrain(hm);
+    let net = addOutfall(emptyNetwork(), 240, 120, ground);
+    net = commitRun(
+      net,
+      planRun(
+        net,
+        [
+          { x: 20, y: 120 },
+          { x: 240, y: 120, node: net.nodes[0].id },
+        ],
+        0.3,
+        'plast',
+        ground,
+      ),
+    );
+    const top = net.pipes[0].from;
+    const preset = RAIN_PRESETS[1];
+    const sim = await RainSimulation.create(a, net, ground, preset, await loadSwmmModule(), {
+      runoff: new Float32Array(N * N),
+      inflows: [{ node: top, dwf: 0.002, roof: 1000 }],
+    });
+    const snap = sim.advance((preset.duration + 3) * 3600);
+    sim.close();
+    const s = snap.totals;
+    // Ingen avrenning fra terrenget når koeffisienten er 0
+    expect(s.runoff).toBe(0);
+    const roof = (1000 * rainDepthBetween(preset, 0, preset.duration)) / 1000;
+    const dwf = 0.002 * (preset.duration + 2) * 3600;
+    expect(s.buildings).toBeCloseTo(roof + dwf, 0);
+    expect(s.outfall).toBeGreaterThan(0.9 * s.buildings);
+  });
 });

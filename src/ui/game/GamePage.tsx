@@ -1,18 +1,18 @@
 import { useEffect } from 'react';
-import { initSandbox, tick } from './actions';
+import { initGame, tick } from './actions';
 import { MapView } from './MapView';
 import { SidePanel, Toolbar, TopBar } from './Panels';
 import { ProfilePanel } from './ProfilePanel';
-import { useSandbox } from './store';
+import { useGame } from './store';
 
 let started = false;
 
-export function SandboxPage() {
-  const ready = useSandbox((s) => !!s.terrain);
+export function GamePage() {
+  const ready = useGame((s) => !!s.terrain);
   useEffect(() => {
     if (!started) {
       started = true;
-      void initSandbox(7);
+      void initGame(7);
     }
     let last = performance.now();
     let frame = 0;
@@ -26,9 +26,9 @@ export function SandboxPage() {
   }, []);
 
   return (
-    <div className="sandbox">
+    <div className="game">
       <TopBar />
-      <div className="sandbox-main">
+      <div className="game-main">
         <Toolbar />
         <div className="map-wrap">
           <MapView />
