@@ -1,5 +1,16 @@
 import * as Comlink from 'comlink';
-import { INLET_SNAP_RADIUS, PRICES } from '../../core/sandbox/catalog';
+import {
+  advanceCity,
+  type Decision,
+  decideCase,
+  newCity,
+  reconnectPlots,
+  runoffRaster,
+  sewerInflows,
+  spend,
+  waterDemand,
+} from '../../core/city/city';
+import { INLET_SNAP_RADIUS, PRICES, RUNOFF_COEFFICIENT } from '../../core/sandbox/catalog';
 import {
   addInlet,
   addOutfall,
@@ -14,15 +25,38 @@ import {
   upgradePipes,
 } from '../../core/sandbox/network';
 import { draftStats } from '../../core/sandbox/terrainEdit';
+import {
+  addSource,
+  buildEpanetModel,
+  commitWaterRun,
+  emptyWaterNetwork,
+  findWaterNodeNear,
+  nearestWaterPipe,
+  planWaterRun,
+  splitWaterPipe,
+  type WaterNetwork,
+} from '../../core/water/network';
 import type { SandboxApi } from '../../sim/sandbox.worker';
-import { currentGround, displayedZ, getState, message, SPEEDS, setState } from './store';
+import { kr } from './format';
+import {
+  CITY_SPEEDS,
+  cityContext,
+  currentGround,
+  displayedZ,
+  type GameState,
+  getState,
+  message,
+  RAIN_SPEEDS,
+  setState,
+  useGame,
+} from './store';
 
 export const worker = Comlink.wrap<SandboxApi>(
   new Worker(new URL('../../sim/sandbox.worker.ts', import.meta.url), { type: 'module' }),
 );
 
-/** Lager terrenget og plasserer et utløp ved fjorden. */
-export async function initSandbox(seed: number): Promise<void> {
+/** Lager terrenget, legger et utløp ved fjorden og et vannverk på en høyde, og grunnlegger byen. */
+export async function initGame(seed: number): Promise<void> {
   message('Lager terreng …');
   const t = await worker.init(seed, 512, 2);
   const edits = new Float32Array(t.z.length);
@@ -32,24 +66,82 @@ export async function initSandbox(seed: number): Promise<void> {
     terrain: { size: t.size, cellSize: t.cellSize, base: t.z, edits, z, analysis, version: 1 },
     message: undefined,
   });
-  // Utløp på det laveste landpunktet i den nederste delen av kartet
   const N = t.size;
-  let best = -1;
+  const cs = t.cellSize;
+  const ground = currentGround();
+  const at = (c: number) => ({ x: ((c % N) + 0.5) * cs, y: (Math.floor(c / N) + 0.5) * cs });
+
+  // Utløp på det laveste landpunktet i den nederste delen av kartet
+  let outfall = -1;
   for (let j = Math.floor(N * 0.8); j < Math.floor(N * 0.9); j++) {
     for (let i = 0; i < N; i++) {
       const v = z[j * N + i];
-      if (v > 0.5 && (best < 0 || v < z[best])) best = j * N + i;
+      if (v > 0.5 && (outfall < 0 || v < z[outfall])) outfall = j * N + i;
     }
   }
-  if (best >= 0) {
-    const x = ((best % N) + 0.5) * t.cellSize;
-    const y = (Math.floor(best / N) + 0.5) * t.cellSize;
-    setState({ net: addOutfall(getState().net, x, y, currentGround()) });
+  let net = getState().net;
+  if (outfall >= 0) {
+    const p = at(outfall);
+    net = addOutfall(net, p.x, p.y, ground);
   }
+
+  // Sentrum: slakt terreng over fjorden, nær midten av kartet
+  const extent = N * cs;
+  let centre = { x: extent / 2, y: extent * 0.65 };
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (let y = extent * 0.5; y <= extent * 0.8; y += 16) {
+    for (let x = extent * 0.2; x <= extent * 0.8; x += 16) {
+      const h = ground(x, y);
+      if (h < 3) continue;
+      const slope =
+        (Math.abs(ground(x + 50, y) - ground(x - 50, y)) +
+          Math.abs(ground(x, y + 50) - ground(x, y - 50))) /
+        100;
+      const score = slope * 20 + Math.hypot(x - extent / 2, y - extent * 0.68) / 400;
+      if (score < bestScore) {
+        bestScore = score;
+        centre = { x, y };
+      }
+    }
+  }
+
+  // Vannverk med høydebasseng på det høyeste punktet 150–350 m fra sentrum
+  let source = { x: centre.x, y: centre.y - 250 };
+  let top = Number.NEGATIVE_INFINITY;
+  for (let y = centre.y - 350; y <= centre.y + 350; y += 8) {
+    for (let x = centre.x - 350; x <= centre.x + 350; x += 8) {
+      const d = Math.hypot(x - centre.x, y - centre.y);
+      if (d < 150 || d > 350 || x < 30 || y < 30 || x > extent - 30 || y > extent - 30) continue;
+      const h = ground(x, y);
+      if (h > top) {
+        top = h;
+        source = { x, y };
+      }
+    }
+  }
+  const water = addSource(emptyWaterNetwork(), source.x, source.y, ground);
+  setState({ net, water, city: newCity(seed, centre) });
 }
 
-function changeNet(net: Network, cost: number): void {
-  setState((s) => ({ net, spent: s.spent + cost }));
+// ---------------------------------------------------------------------------
+// Penger
+
+/** Trekker et beløp fra kassen. Gir false hvis det ikke er nok penger. */
+function pay(cost: number, text: string): boolean {
+  const s = getState();
+  if (cost > s.city.money) {
+    message(`Ikke nok penger i kassen. Det koster ${kr(cost)}, og du har ${kr(s.city.money)}.`);
+    return false;
+  }
+  setState({ city: spend(s.city, cost, text) });
+  return true;
+}
+
+/** Oppdaterer nettene og kobler byggene på nytt. */
+function setNetworks(change: { net?: Network; water?: WaterNetwork }): void {
+  const s = getState();
+  const next = { ...s, ...change };
+  setState({ ...change, city: reconnectPlots(s.city, cityContext(next)) });
 }
 
 function blockedByRain(): boolean {
@@ -61,21 +153,40 @@ function blockedByRain(): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Saker
+
+export function decide(caseId: number, decision: Decision): void {
+  setState((s) => ({ city: decideCase(s.city, caseId, decision) }));
+}
+
+// ---------------------------------------------------------------------------
 // Ledningsnett
 
 /** Fanger klikk nær en eksisterende node. Radius i meter. */
 export function snapNode(x: number, y: number, radius: number) {
-  return findNodeNear(getState().net, x, y, radius);
+  const s = getState();
+  if (s.tool === 'vannledning') return findWaterNodeNear(s.water, x, y, radius);
+  return findNodeNear(s.net, x, y, radius);
 }
 
 export function addDrawingPoint(x: number, y: number, snapRadius: number): void {
   if (blockedByRain()) return;
   const s = getState();
-  const node = snapNode(x, y, snapRadius);
+  let node = snapNode(x, y, snapRadius);
+  if (!node && s.tool === 'vannledning') {
+    // Klikk på en vannledning lager et nytt knutepunkt der
+    const hit = nearestWaterPipe(s.water, x, y, snapRadius);
+    if (hit) {
+      const split = splitWaterPipe(s.water, hit.pipe.id, x, y, currentGround());
+      setNetworks({ water: split.water });
+      const n = split.water.nodes.find((v) => v.id === split.node);
+      if (n) node = { id: n.id, x: n.x, y: n.y };
+    }
+  }
   const point = node ? { x: node.x, y: node.y, node: node.id } : { x, y };
-  const drawing = [...s.drawing, point];
+  const drawing = [...getState().drawing, point];
   setState({ drawing, message: undefined });
-  // Klikk på en eksisterende node avslutter strekningen
+  // Klikk på en eksisterende node avslutter ledningen
   if (node && drawing.length >= 2) finishDrawing();
 }
 
@@ -86,9 +197,17 @@ export function finishDrawing(): void {
     setState({ drawing: [] });
     return;
   }
+  if (s.tool === 'vannledning') {
+    const plan = planWaterRun(s.water, s.drawing, s.options.waterDiameter);
+    if (!pay(plan.cost, `Vannledning, ${Math.round(plan.length)} m`)) return;
+    setNetworks({ water: commitWaterRun(s.water, plan, currentGround()) });
+    setState({ drawing: [] });
+    return;
+  }
   const plan = planRun(s.net, s.drawing, s.options.diameter, s.options.material, currentGround());
+  if (!pay(plan.cost, `Avløpsledning, ${Math.round(plan.length)} m`)) return;
   const net = commitRun(s.net, plan);
-  changeNet(net, plan.cost);
+  setNetworks({ net });
   const run = net.runs[net.runs.length - 1];
   setState({
     drawing: [],
@@ -105,7 +224,8 @@ export function cancelDrawing(): void {
 
 export function placeOutfall(x: number, y: number): void {
   if (blockedByRain()) return;
-  changeNet(addOutfall(getState().net, x, y, currentGround()), PRICES.outfall);
+  if (!pay(PRICES.outfall, 'Utløp')) return;
+  setNetworks({ net: addOutfall(getState().net, x, y, currentGround()) });
 }
 
 /** Finner punktet med størst tilrenning innenfor en radius, slik at sluket havner der vannet renner. */
@@ -135,14 +255,16 @@ export function placeInlet(x: number, y: number): void {
   try {
     const p = snapToDrainage(x, y);
     const capacity = getState().options.inletCapacity;
-    changeNet(addInlet(getState().net, p.x, p.y, capacity), inletCost(capacity));
+    const net = addInlet(getState().net, p.x, p.y, capacity);
+    if (!pay(inletCost(capacity), 'Sluk')) return;
+    setNetworks({ net });
     message(undefined);
   } catch (e) {
     message(e instanceof Error ? e.message : String(e));
   }
 }
 
-/** Velger strekningen nærmest et punkt. */
+/** Velger ledningen eller feltet nærmest et punkt. */
 export function selectAt(x: number, y: number, radius: number): void {
   discardPendingProfileEdits();
   const s = getState();
@@ -156,10 +278,22 @@ export function selectAt(x: number, y: number, radius: number): void {
   } else if (node) {
     runId = s.net.runs.find((r) => r.nodes.includes(node.id))?.id;
   }
+  let field: number | undefined;
+  if (runId === undefined) {
+    const f = s.city.fields.find(
+      (v) =>
+        v.status !== 'avslått' &&
+        Math.abs((x - v.cx) * Math.cos(v.angle) + (y - v.cy) * Math.sin(v.angle)) <= v.length / 2 &&
+        Math.abs(-(x - v.cx) * Math.sin(v.angle) + (y - v.cy) * Math.cos(v.angle)) <= v.width / 2,
+    );
+    field = f?.id;
+  }
   setState({
     selectedRun: runId,
     selectedPipe: pipe?.id,
+    selectedField: field,
     profileBaseline: runId !== undefined ? s.net : undefined,
+    tab: field !== undefined ? 'felt' : s.tab,
   });
 }
 
@@ -175,7 +309,8 @@ export function profileEditCost(): number {
 
 export function saveProfileEdits(): void {
   const cost = profileEditCost();
-  setState((s) => ({ spent: s.spent + cost, profileBaseline: s.net }));
+  if (cost > 0 && !pay(cost, 'Endring av lengdeprofil')) return;
+  setState((s) => ({ profileBaseline: s.net }));
 }
 
 /** Setter bunnhøydene tilbake til slik de var da profilet ble åpnet. Annet i nettet beholdes. */
@@ -209,9 +344,50 @@ export function upgrade(
   if (blockedByRain()) return;
   const s = getState();
   const cost = upgradeCost(s.net, pipeIds, change, currentGround());
+  if (!pay(cost, 'Oppgradering av avløpsledning')) return;
   const net = upgradePipes(s.net, pipeIds, change);
-  setState((st) => ({ net, spent: st.spent + cost }));
+  setState({ net, profileBaseline: s.profileBaseline ? net : undefined });
 }
+
+// ---------------------------------------------------------------------------
+// Vannforsyning
+
+let waterTimer: ReturnType<typeof setTimeout> | undefined;
+let waterKey = '';
+
+function waterInputKey(s: GameState): string {
+  const demand = [...waterDemand(s.city).entries()].sort((a, b) => a[0] - b[0]);
+  return `${s.water.nextId}:${s.water.pipes.map((p) => `${p.id}/${p.diameter}`).join(',')}|${demand.join(';')}`;
+}
+
+/** Regner vannforsyningen på nytt når vannettet eller forbruket har endret seg. */
+function scheduleWater(): void {
+  const s = getState();
+  const key = waterInputKey(s);
+  if (key === waterKey) return;
+  waterKey = key;
+  clearTimeout(waterTimer);
+  waterTimer = setTimeout(async () => {
+    const cur = getState();
+    const model = buildEpanetModel(cur.water, waterDemand(cur.city));
+    if (!model) {
+      setState({ waterResult: undefined });
+      return;
+    }
+    const result = await worker.runWater(model.inp);
+    if (key !== waterKey) return;
+    const names = new Map(
+      model.nodeIds.map((id) => [id === cur.water.source?.id ? `R${id}` : `J${id}`, id]),
+    );
+    const ids = result.nodes.map((n) => names.get(n) ?? -1);
+    setState({ waterResult: { ...result, ids, key } });
+    if (result.error) message(`Vannforsyningen kunne ikke regnes: ${result.error}`);
+  }, 250);
+}
+
+useGame.subscribe((s, prev) => {
+  if (s.water !== prev.water || s.city.plots !== prev.city.plots) scheduleWater();
+});
 
 // ---------------------------------------------------------------------------
 // Terreng
@@ -253,21 +429,21 @@ export async function applyDraft(): Promise<void> {
   const s = getState();
   if (!s.draft || !s.terrain) return;
   const t = s.terrain;
+  const cost = s.draft.stats.cost;
+  if (!pay(cost, 'Terrengendring')) return;
   const edits = new Float32Array(t.edits.length);
   const z = new Float32Array(t.z.length);
   for (let i = 0; i < z.length; i++) {
     edits[i] = t.edits[i] + s.draft.delta[i];
     z[i] = t.base[i] + edits[i];
   }
-  const cost = s.draft.stats.cost;
   message('Analyserer terrenget …');
   const analysis = await worker.setTerrain(z.slice());
-  setState((st) => ({
+  setState({
     terrain: { ...t, edits, z, analysis, version: t.version + 1 },
     draft: undefined,
-    spent: st.spent + cost,
     message: undefined,
-  }));
+  });
 }
 
 export function discardDraft(): void {
@@ -291,8 +467,14 @@ export async function startRain(): Promise<void> {
     message('Bygg eller angre endringene i profilet før regnet starter.');
     return;
   }
+  if (!s.terrain) return;
   message('Starter regn …');
-  const snapshot = await worker.startRain(s.net, s.options.rainPreset);
+  const runoff = runoffRaster(s.city, s.terrain.size, s.terrain.cellSize, RUNOFF_COEFFICIENT);
+  const snapshot = await worker.startRain(
+    s.net,
+    s.options.rainPreset,
+    Comlink.transfer({ runoff, inflows: sewerInflows(s.city) }, [runoff.buffer]),
+  );
   pending = 0;
   setState({
     rain: { presetId: s.options.rainPreset, startClock: getState().clock, snapshot },
@@ -306,18 +488,32 @@ export async function stopRain(): Promise<void> {
   setState({ rain: undefined });
 }
 
+/** Byen regnes når klokka har gått så langt siden sist (s). */
+const CITY_STEP = 900;
+
+function advanceCityTo(clock: number): void {
+  const s = getState();
+  if (clock - s.city.t < CITY_STEP) return;
+  const city = advanceCity(s.city, cityContext(s), clock);
+  if (city !== s.city) setState({ city });
+}
+
 /** Kalles hvert bilde med forløpt tid i sekunder. */
 export function tick(realSeconds: number): void {
   const s = getState();
-  const rate = SPEEDS[s.speed] ?? 0;
-  if (rate === 0) return;
-  const gameSeconds = Math.min(realSeconds, 0.25) * rate;
+  if (!s.terrain) return;
+  const dt = Math.min(realSeconds, 0.25);
   if (!s.rain) {
-    setState({ clock: s.clock + gameSeconds });
+    const rate = CITY_SPEEDS[s.speed] ?? 0;
+    if (rate === 0) return;
+    const clock = s.clock + dt * rate;
+    setState({ clock });
+    advanceCityTo(clock);
     return;
   }
-  if (!s.rain.snapshot.running) return;
-  pending += gameSeconds;
+  const rate = RAIN_SPEEDS[s.speed] ?? 0;
+  if (rate === 0 || !s.rain.snapshot.running) return;
+  pending += dt * rate;
   if (busy) return;
   busy = true;
   const chunk = Math.min(pending, 900);
@@ -327,10 +523,9 @@ export function tick(realSeconds: number): void {
     .then((snapshot) => {
       const cur = getState();
       if (!cur.rain) return;
-      setState({
-        rain: { ...cur.rain, snapshot },
-        clock: cur.rain.startClock + snapshot.t,
-      });
+      const clock = cur.rain.startClock + snapshot.t;
+      setState({ rain: { ...cur.rain, snapshot }, clock });
+      advanceCityTo(clock);
     })
     .catch((e) => message(e instanceof Error ? e.message : String(e)))
     .finally(() => {

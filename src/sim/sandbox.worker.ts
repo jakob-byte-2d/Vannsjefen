@@ -4,7 +4,7 @@ import swmmWasmUrl from '../../engines/swmm/dist/swmm.wasm?url';
 import type { Network } from '../core/sandbox/network';
 import { RAIN_PRESETS } from '../core/sandbox/rain';
 import { makeGround } from '../core/sandbox/terrainEdit';
-import { RainSimulation, type RainSnapshot } from './sandbox/rainSim';
+import { type RainOptions, RainSimulation, type RainSnapshot } from './sandbox/rainSim';
 import { analyseTerrain, type TerrainAnalysis } from './terrain/analyse';
 import { generateTestTerrain } from './terrain/generate';
 
@@ -77,7 +77,11 @@ const api = {
     return payload(analysis, millis);
   },
 
-  async startRain(net: Network, presetId: string): Promise<RainSnapshot> {
+  async startRain(
+    net: Network,
+    presetId: string,
+    options: RainOptions = {},
+  ): Promise<RainSnapshot> {
     if (!current) throw new Error('Terrenget er ikke klart');
     rain?.close();
     const preset = RAIN_PRESETS.find((p) => p.id === presetId) ?? RAIN_PRESETS[0];
@@ -88,6 +92,7 @@ const api = {
       ground,
       preset,
       await getSwmmModule(),
+      options,
     );
     return transferSnapshot(rain.snapshot());
   },
@@ -101,7 +106,32 @@ const api = {
     rain?.close();
     rain = undefined;
   },
+
+  /** Regner vannforsyningen et døgn med EPANET. Gir trykk per node og time. */
+  async runWater(inp: string): Promise<WaterResult> {
+    const { runEps } = await import('./epanet/epanet');
+    try {
+      const r = await runEps(inp, 'vann');
+      return { nodes: r.nodes, pressure: r.pressure, millis: r.millis };
+    } catch (e) {
+      return {
+        nodes: [],
+        pressure: [],
+        millis: 0,
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
 };
+
+export interface WaterResult {
+  /** EPANET-navn på nodene (R… for vannverket, J… for knutepunkter). */
+  nodes: string[];
+  /** Trykk (m) per time og node. */
+  pressure: number[][];
+  millis: number;
+  error?: string;
+}
 
 export type SandboxApi = typeof api;
 

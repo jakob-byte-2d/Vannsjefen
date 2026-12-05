@@ -207,7 +207,7 @@ Se [teknisk.md](teknisk.md).
   - tegning av ledninger, lengdeprofil og oppgradering
   - sluk
   - en regnknapp
-- **Steg 2 – byen:**
+- **Steg 2 – byen (ferdig):**
   - planer og søknader med godkjenning og avslag, og penger ved godkjenning
   - frister og tillit
   - rekkefølgen infrastruktur, veier og tomter

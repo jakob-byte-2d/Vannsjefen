@@ -101,7 +101,7 @@ Sandkassen er forsiden av spillet. Testene fra steg 0 ligger på `#/tester`.
 
 ### Slik er den bygget
 
-- **Tilstand:** Zustand-lageret `src/ui/sandbox/store.ts` holder terreng, utkast, ledningsnett, verktøy, klokke og regn.
+- **Tilstand:** Zustand-lageret (nå `src/ui/game/store.ts`) holder terreng, utkast, ledningsnett, verktøy, klokke og regn.
 - **Kjerne uten grafikk:** `src/core/sandbox/` inneholder katalog og priser, ledningsnett med automatisk profil, kapasitet (Manning), oppgradering, sluk, terrengverktøy og SWMM-modellen. Alt er testet i `tests/sandbox.test.ts`.
 - **Worker:** `src/sim/sandbox.worker.ts` analyserer terreng og utkast og kjører regnet.
 - **Kartet:** PixiJS tegner terrenget og et gjennomsiktig lag med lavbrekk, dreneringslinjer, vann og utkast som teksturer, og ledningsnettet som vektorgrafikk.
@@ -126,6 +126,24 @@ Overflaten har ingen reisetid. Vannet når lavbrekk og sluk i samme tidssteg som
 - **Utløp senkes til ledningen.** Når en strekning tegnes ned til et utløp, senkes utløpet i stedet for at kummene oppstrøms heves.
 - **Forsenkning** får flat bunn under det laveste punktet i rektangelet. I skrånende terreng gir det mye graving.
 - **PixiJS:** En lerretstekstur som starter på 1 × 1 piksel og endrer størrelse, lastes ikke opp på nytt. Teksturene lages derfor først når lerretene har riktig størrelse.
+
+## Steg 2: byen
+
+Sandkassen er blitt selve spillet, i `src/ui/game/`. Byen heter foreløpig Elvevik, og etaten «Vann- og avløpsetaten i Elvevik».
+
+### Slik er den bygget
+
+- **Bymodellen** (`src/core/city/`) er ren logikk uten grafikk, testet i `tests/city.test.ts`. `advanceCity` lar byen leve fram til et tidspunkt i steg på høyst én time, så hendelser kommer i riktig rekkefølge. Byen kopieres bare når noe faktisk skal skje.
+- **Planforslag:** Maskinen legger felt som roterte rektangler på land med under 10 % helning, uten overlapp, og stadig lenger fra sentrum. Veien går langs feltet med tilknytning til nærmeste eksisterende vei, og tomtene ligger på begge sider. Høyst tre felt er under arbeid samtidig.
+- **Rekkefølgen:** foreslått → infrastruktur (spilleren legger vann og avløp) → veibygging (7 dager) → utbygging (søknader kommer etter 1–20 dager, bygget tar 30 dager) → ferdig. En tomt har vann og avløp når den ligger innenfor 40 m av en vannledning som henger sammen med vannverket og en avløpsledning.
+- **Penger og tillit:** Godkjent plan gir 800 000 kr + 80 000 kr per tomt. Godkjent søknad gir tilknytningsgebyret, eller 80 % uten kjeller. Alt som bygges, trekkes fra kassen. Oversittet frist koster tillit ved fristen og så hver uke. Ingenting godkjennes automatisk. Forsinket infrastruktur gir 10 000 kr per tomt per dag. Alle tall står i `src/core/city/catalog.ts`.
+- **Vannforsyning** (`src/core/water/network.ts`): PE-rør med Hazen-Williams C = 140, knutepunkt minst hver 100. m og 1,8 m overdekning. Vannverket med høydebasseng gir trykkhøyde 45 m over terrenget der det står. Bebodde bygg gir forbruk i nærmeste knutepunkt med et døgnmønster. Workeren regner et døgn med EPANET (`runWater`) hver gang nettet eller forbruket endres, og kartet viser trykket i den timen klokka står på.
+- **Bygg i regnet:** Spillvann og takvann fra tilknyttede bygg går rett inn i kummen de er koblet til. Veier får avrenningskoeffisient 0,85, og tak koblet til avløp får 0 (takvannet går i ledningen).
+- **Tid:** Uten regn er 1× én time per sekund og 8× ett døgn per sekund. Under regn går tiden som i sandkassen, så flomforløpet kan følges.
+
+### Byatlas
+
+Kartet tegnes som et byatlas etter art direction-forslaget: pergament mot oliven etter høyde, myk skygge fra nordvest, høydekurver hver 2. og 10. meter, blågrønn sjø og bekker, skog i klynger og stein i bratte partier. Skogen hogges der planer godkjennes. Hus har saltak i to toner med møne og pipe. Blokker og næringsbygg har flatt tak. Ikonene fra ikonarket (`src/ui/assets/icons/`, beskåret med `scripts/crop_icons.py`) brukes i verktøylinjen, og vannverket tegnes med høydebasseng-ikonet.
 
 ## Arbeidsform
 

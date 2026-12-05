@@ -19,6 +19,23 @@ export interface RainTotals {
   outfall: number;
   /** Står i lavbrekk nå (m³). */
   stored: number;
+  /** Spillvann og takvann fra bygg rett inn i ledningsnettet (m³). */
+  buildings: number;
+}
+
+/** Bygg som er koblet til avløpsnettet. */
+export interface BuildingInflow {
+  node: number;
+  /** Spillvann (m³/s). */
+  dwf: number;
+  /** Takflate (m²). */
+  roof: number;
+}
+
+export interface RainOptions {
+  /** Avrenningskoeffisient per rute. Uten denne brukes RUNOFF_COEFFICIENT overalt. */
+  runoff?: Float32Array;
+  inflows?: BuildingInflow[];
 }
 
 export interface RainSnapshot {
@@ -85,14 +102,23 @@ export class RainSimulation {
     offMap: 0,
     outfall: 0,
     stored: 0,
+    buildings: 0,
   };
   private note?: string;
+
+  private readonly runoff?: Float32Array;
+  private readonly inflows: BuildingInflow[];
 
   private constructor(
     private readonly a: TerrainAnalysis,
     net: Network,
     private readonly preset: RainPreset,
+    options: RainOptions,
   ) {
+    this.runoff =
+      options.runoff && options.runoff.length === a.receiver.length ? options.runoff : undefined;
+    const nodes = new Set(net.nodes.map((v) => v.id));
+    this.inflows = (options.inflows ?? []).filter((v) => nodes.has(v.node));
     const n = a.receiver.length;
     this.cellArea = a.cellSize * a.cellSize;
     this.stored = new Float64Array(a.depressions.length);
@@ -111,8 +137,9 @@ export class RainSimulation {
     ground: Ground,
     preset: RainPreset,
     swmmModule: WebAssembly.Module,
+    options: RainOptions = {},
   ): Promise<RainSimulation> {
-    const sim = new RainSimulation(a, net, preset);
+    const sim = new RainSimulation(a, net, preset, options);
     const hasOutfall = net.nodes.some((n) => n.kind === 'outfall');
     if (net.pipes.length > 0 && hasOutfall) {
       const model = buildSwmmModel(net, ground, preset.duration + AFTER_RAIN);
@@ -166,13 +193,18 @@ export class RainSimulation {
     const t0h = this.t / 3600;
     const t1h = (this.t + dt) / 3600;
     const rainM = rainDepthBetween(this.preset, t0h, t1h) / 1000;
-    const runoffPerCell = rainM * this.cellArea * RUNOFF_COEFFICIENT;
+    const rainPerCell = rainM * this.cellArea;
 
     // 1. Regn og overløp på terrenget
     const input = new Float32Array(n);
-    for (let c = 0; c < n; c++) input[c] = runoffPerCell + this.overflowInput[c];
+    let runoff = 0;
+    for (let c = 0; c < n; c++) {
+      const r = rainPerCell * (this.runoff ? this.runoff[c] : RUNOFF_COEFFICIENT);
+      input[c] = r + this.overflowInput[c];
+      runoff += r;
+    }
     this.overflowInput.fill(0);
-    this.totals.runoff += runoffPerCell * n;
+    this.totals.runoff += runoff;
 
     // 2. Sluk tar inn vann så lenge kummen ikke er full
     const capacity = new Float64Array(this.inletCells.length);
@@ -198,6 +230,14 @@ export class RainSimulation {
       const node = this.inletNodes[s];
       inflow.set(node, (inflow.get(node) ?? 0) + r.captured[s]);
       this.totals.captured += r.captured[s];
+    }
+    // Spillvann og takvann fra byggene
+    if (this.swmmRunning) {
+      for (const b of this.inflows) {
+        const v = b.dwf * dt + b.roof * rainM;
+        inflow.set(b.node, (inflow.get(b.node) ?? 0) + v);
+        this.totals.buildings += v;
+      }
     }
     this.nodeOverflow = {};
     this.pipeUse = {};
